@@ -137,6 +137,11 @@ public class EditorController {
         List<Map<String, Object>> rows = base != null
                 ? jdbc.queryForList(sql, pNo, type, "%" + base)
                 : jdbc.queryForList(sql, pNo, type);
+        // Existing demo derivatives can point at older file URLs that no longer match
+        // the generated base image paths. Fall back to this project's current base asset.
+        if (rows.isEmpty() && base != null) {
+            rows = jdbc.queryForList(sql.replace("AND gfp.file_path LIKE ? ", ""), pNo, type);
+        }
         return rows.isEmpty() ? null : rows.get(0);
     }
 
