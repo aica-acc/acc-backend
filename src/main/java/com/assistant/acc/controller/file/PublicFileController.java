@@ -12,10 +12,12 @@ import java.util.stream.Collectors;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.core.io.Resource;
+import org.springframework.core.io.InputStreamResource;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.http.MediaTypeFactory;
 import org.springframework.http.ResponseEntity;
 import org.springframework.util.StreamUtils;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -27,6 +29,8 @@ import org.springframework.web.client.RestTemplate;
 import com.assistant.acc.service.file.AiPromotionFiles;
 import com.assistant.acc.service.file.PublicFileUrls;
 import com.assistant.acc.service.file.PublicFileUrls.Target;
+import com.assistant.acc.service.file.R2ObjectStore;
+import org.springframework.beans.factory.ObjectProvider;
 
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
@@ -47,6 +51,12 @@ public class PublicFileController {
     private final PublicFileUrls urls;
     private final RestTemplate restTemplate;
     private final AiPromotionFiles aiFiles;
+    private ObjectProvider<R2ObjectStore> r2ObjectStore;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setR2ObjectStore(ObjectProvider<R2ObjectStore> r2ObjectStore) {
+        this.r2ObjectStore = r2ObjectStore;
+    }
 
     @Value("${python.api.url:http://localhost:5000}")
     private String pythonApiUrl;
@@ -69,6 +79,28 @@ public class PublicFileController {
         if (t.isAiPromotion()) {
             proxyAiPromotion(t.path(), response);
             return null;
+        }
+        R2ObjectStore r2 = r2ObjectStore == null ? null : r2ObjectStore.getIfAvailable();
+        if (r2 != null) {
+            try {
+                var object = r2.open(t.path());
+                if (object != null) {
+                    String contentType = object.response().contentType();
+                    if (contentType == null) {
+                        contentType = MediaTypeFactory.getMediaType(name)
+                                .orElse(MediaType.APPLICATION_OCTET_STREAM).toString();
+                    }
+                    ResponseEntity.BodyBuilder responseBuilder = ResponseEntity.ok()
+                            .contentType(MediaType.parseMediaType(contentType))
+                            .header(HttpHeaders.CACHE_CONTROL, CACHE);
+                    if (object.response().contentLength() != null) {
+                        responseBuilder.contentLength(object.response().contentLength());
+                    }
+                    return responseBuilder.body(new InputStreamResource(object));
+                }
+            } catch (Exception e) {
+                log.warn("R2 파일 읽기 실패, 로컬 파일로 대체: {} ({})", t.path(), e.getMessage());
+            }
         }
         Path file = urls.fileOf(t);
         if (file == null || !Files.isRegularFile(file)) {

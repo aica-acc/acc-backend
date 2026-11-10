@@ -5,10 +5,13 @@ import com.assistant.acc.domain.project.promotion.GeneratedAsset;
 import com.assistant.acc.mapper.file.GenerateFilePathMapper;
 import com.assistant.acc.mapper.project.promotion.GeneratedAssetMapper;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.io.File;
+import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -24,6 +27,12 @@ public class FileStorageService {
     private final GenerateFilePathMapper generateFilePathMapper;
     // AI 결과는 공유 볼륨 경로가 아니라 AI 내부 파일 API 로 받는다 (#21)
     private final AiPromotionFiles aiFiles;
+    private ObjectProvider<R2ObjectStore> r2ObjectStore;
+
+    @Autowired
+    void setR2ObjectStore(ObjectProvider<R2ObjectStore> r2ObjectStore) {
+        this.r2ObjectStore = r2ObjectStore;
+    }
 
     /**
      * AI 결과를 받아 dest 에 저장하고 AI 쪽 원본을 지운다 (이동). 지우기에 실패하면 받은 파일도 지운다.
@@ -69,6 +78,7 @@ public class FileStorageService {
         // ⭐ 2. AI 결과 이동 (받기 + 원본 삭제, 실패 시 롤백)
         File dest = new File(Paths.get(targetDir, filename).toString());
         moveFromAi(promotionType, batch, filename, dest, "원본 이미지 파일이 존재하지 않습니다: ");
+        uploadToR2(memberNo, projectNo, promotionType, filename, dest.toPath());
 
         // ⭐ 3. generated_asset DB 저장
         GeneratedAsset asset = GeneratedAsset.builder()
@@ -127,6 +137,7 @@ public class FileStorageService {
         /* ⭐ (2) AI 에서 새 파일 이동 + 롤백 */
         File dest = new File(targetDir + File.separator + newFilename);
         moveFromAi(promotionType, batch, newFilename, dest, "재생성된 이미지 파일이 존재하지 않습니다: ");
+        uploadToR2(memberNo, projectNo, promotionType, newFilename, dest.toPath());
     }
 
     /**
@@ -193,11 +204,21 @@ public class FileStorageService {
 
         for (String filename : files) {
             System.out.println("  📋 파일 복사 시작: " + filename);
-            if (!aiFiles.download(promotionType, batch, filename, Paths.get(targetDir, filename))) {
+            Path destination = Paths.get(targetDir, filename);
+            if (!aiFiles.download(promotionType, batch, filename, destination)) {
                 System.out.println("  ⚠️ AI 파일 없음: " + promotionType + "/" + filename);
+            } else {
+                uploadToR2(memberNo, projectNo, promotionType, filename, destination);
             }
         }
 
         System.out.println("✅ [파일 복사 완료] " + files.size() + "개 파일이 React public으로 복사되었습니다.");
+    }
+
+    private void uploadToR2(String memberNo, Integer projectNo, String type, String filename, Path file) {
+        R2ObjectStore store = r2ObjectStore == null ? null : r2ObjectStore.getIfAvailable();
+        if (store != null) {
+            store.upload(memberNo + "/" + projectNo + "/" + type + "/" + filename, file);
+        }
     }
 }
