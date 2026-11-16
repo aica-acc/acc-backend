@@ -50,6 +50,9 @@ public class R2ObjectStore {
         if (path.contains("../")) {
             throw new IllegalArgumentException("Invalid R2 object path");
         }
-        return properties.objectPrefix() + "/" + path;
+        String prefix = path.matches("M000002/[3-9]/(poster|mascot)/[^/]+")
+                ? properties.demoSamplePrefix()
+                : properties.objectPrefix();
+        return prefix + "/" + path;
     }
 }
