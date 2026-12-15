@@ -210,8 +210,8 @@ public class PromotionAPIServiceImpl implements PromotionAPIService {
             System.out.println("✅ [DB 체크] DB에 " + promotionType + " 이미지 메타데이터가 존재합니다.");
 
             // 🔍 FileStorageService에 위임
-            if (fileStorageService.checkFilesExistInReactPublic(memberNo, el.getProjectNo(), promotionType)) {
-                System.out.println("✅ [파일 시스템 체크] React public 폴더에 파일이 존재합니다. 생성을 스킵합니다.");
+            if (fileStorageService.checkFilesExistInStorage(el.getProjectNo(), promotionType)) {
+                System.out.println("✅ [파일 저장소 체크] 기존 이미지가 로컬 또는 R2에 존재합니다. 생성을 스킵합니다.");
                 return getExistingImagesFromDB(el.getProjectNo(), promotionType);
             } else {
                 System.out.println("⚠️ [파일 시스템 체크] React public 폴더에 파일이 없습니다. 파일만 복사합니다.");
@@ -306,7 +306,7 @@ public class PromotionAPIServiceImpl implements PromotionAPIService {
     @Override
     public boolean hasImages(String memberNo, Integer pNo, String promotionType) {
         return checkIfImagesExistInDB(pNo, promotionType)
-                && fileStorageService.checkFilesExistInReactPublic(memberNo, pNo, promotionType);
+                && fileStorageService.checkFilesExistInStorage(pNo, promotionType);
     }
 
     private boolean checkIfImagesExistInDB(Integer projectNo, String promotionType) {

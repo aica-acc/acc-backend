@@ -11,9 +11,11 @@ import lombok.RequiredArgsConstructor;
 import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.GetObjectRequest;
+import software.amazon.awssdk.services.s3.model.HeadObjectRequest;
 import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 import software.amazon.awssdk.services.s3.model.GetObjectResponse;
+import software.amazon.awssdk.services.s3.model.S3Exception;
 
 /** Optional R2 backing store for generated project images. */
 @Service
@@ -42,6 +44,21 @@ public class R2ObjectStore {
                     .build());
         } catch (NoSuchKeyException e) {
             return null;
+        }
+    }
+
+    public boolean exists(String relativePath) {
+        try {
+            s3.headObject(HeadObjectRequest.builder()
+                    .bucket(properties.bucket())
+                    .key(key(relativePath))
+                    .build());
+            return true;
+        } catch (S3Exception e) {
+            if (e.statusCode() == 404) {
+                return false;
+            }
+            throw e;
         }
     }
 

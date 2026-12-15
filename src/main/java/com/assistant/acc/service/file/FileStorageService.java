@@ -11,10 +11,13 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.io.File;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.time.LocalDateTime;
 import java.util.List;
+
+import com.assistant.acc.domain.file.GenerateFilePath;
 
 @Service
 @RequiredArgsConstructor
@@ -141,41 +144,63 @@ public class FileStorageService {
     }
 
     /**
-     * React public 폴더에 실제 파일이 존재하는지 확인
+     * DB가 가리키는 이미지가 로컬 저장소 또는 R2에 모두 있는지 확인한다.
+     * 데모 샘플은 DB 경로의 회원 번호(M000002)와 실제 소유자(M000001)가 다를 수 있어,
+     * 소유자 번호로 로컬 경로를 조립하지 않고 저장된 파일 경로를 기준으로 확인한다.
      */
-    public boolean checkFilesExistInReactPublic(String memberNo, Integer projectNo, String promotionType) {
+    public boolean checkFilesExistInStorage(Integer projectNo, String promotionType) {
         List<GeneratedAsset> assets = generatedAssetMapper.selectByProjectAndType(projectNo, promotionType);
 
-        if (assets == null || assets.isEmpty()) {
+        if (assets == null || assets.size() < 4) {
             return false;
         }
 
-        String targetDir = Paths.get(
-                baseDir,
-                "public",
-                "data",
-                "promotion",
-                memberNo,
-                projectNo.toString(),
-                promotionType
-        ).toString();
+        R2ObjectStore r2 = r2ObjectStore == null ? null : r2ObjectStore.getIfAvailable();
+        Path localRoot = Paths.get(baseDir, "public", "data", "promotion").normalize();
+        int found = 0;
+        for (GeneratedAsset asset : assets) {
+            List<GenerateFilePath> paths = generateFilePathMapper.FilePathSelects(asset.getGeneratedAssetNo());
+            boolean exists = false;
+            if (paths != null) {
+                for (GenerateFilePath file : paths) {
+                    String relativePath = relativePromotionPath(file.getFilePath());
+                    if (relativePath == null) {
+                        continue;
+                    }
 
-        File dir = new File(targetDir);
-
-        if (!dir.exists()) {
-            System.out.println("  📁 React public 디렉토리가 존재하지 않음: " + dir.getAbsolutePath());
-            return false;
+                    Path localFile = localRoot.resolve(relativePath).normalize();
+                    if (localFile.startsWith(localRoot) && Files.isRegularFile(localFile)) {
+                        exists = true;
+                        break;
+                    }
+                    if (r2 != null && r2.exists(relativePath)) {
+                        exists = true;
+                        break;
+                    }
+                }
+            }
+            if (exists && ++found >= 4) {
+                return true;
+            }
         }
 
-        File[] files = dir.listFiles((d, name) -> name.endsWith(".png"));
+        return false;
+    }
 
-        if (files == null || files.length < 4) {
-            System.out.println("  📁 React public에 파일 " + (files != null ? files.length : 0) + "개 발견 (필요: 4개)");
-            return false;
+    private String relativePromotionPath(String storedPath) {
+        if (storedPath == null || storedPath.isBlank()) {
+            return null;
         }
-
-        System.out.println("  ✅ React public에 " + files.length + "개 파일 확인됨");
-        return true;
+        String normalized = storedPath.replace('\\', '/').replaceAll("^/+", "");
+        String prefix = "data/promotion/";
+        if (!normalized.startsWith(prefix)) {
+            return null;
+        }
+        String relative = normalized.substring(prefix.length());
+        if (relative.isBlank() || relative.contains("../")) {
+            return null;
+        }
+        return relative;
     }
 
     /**
