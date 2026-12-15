@@ -1,18 +1,31 @@
 package com.assistant.acc.controller.file;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.awt.Graphics2D;
+import java.awt.RenderingHints;
+import java.awt.image.BufferedImage;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.Iterator;
 import java.util.stream.Collectors;
+
+import javax.imageio.IIOImage;
+import javax.imageio.ImageIO;
+import javax.imageio.ImageWriteParam;
+import javax.imageio.ImageWriter;
+import javax.imageio.stream.ImageOutputStream;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.core.io.Resource;
 import org.springframework.core.io.InputStreamResource;
+import org.springframework.core.io.ByteArrayResource;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
@@ -22,6 +35,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.util.StreamUtils;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.client.HttpStatusCodeException;
 import org.springframework.web.client.RestTemplate;
@@ -69,7 +83,9 @@ public class PublicFileController {
      * 영상 넘기기가 되고, Range 응답이 없으면 재생하지 않는 Safari(iOS)에서도 재생된다.
      */
     @GetMapping("/files/{name:.+}")
-    public ResponseEntity<Resource> file(@PathVariable String name, HttpServletResponse response) throws IOException {
+    public ResponseEntity<Resource> file(@PathVariable String name,
+            @RequestParam(defaultValue = "false") boolean preview,
+            HttpServletResponse response) throws IOException {
         int dot = name.lastIndexOf('.');
         Target t = urls.decode(dot > 0 ? name.substring(0, dot) : name);
         if (t == null) {
@@ -88,6 +104,14 @@ public class PublicFileController {
             try {
                 var object = r2.open(t.path());
                 if (object != null) {
+                    if (preview && t.kind() == 'p') {
+                        try (InputStream input = object) {
+                            ImagePreview rendered = renderPreview(input);
+                            if (rendered != null) {
+                                return previewResponse(rendered);
+                            }
+                        }
+                    }
                     String contentType = object.response().contentType();
                     if (contentType == null) {
                         contentType = MediaTypeFactory.getMediaType(name)
@@ -109,12 +133,77 @@ public class PublicFileController {
         if (file == null || !Files.isRegularFile(file)) {
             return ResponseEntity.notFound().build();
         }
+        if (preview && t.kind() == 'p') {
+            try (InputStream input = Files.newInputStream(file)) {
+                ImagePreview rendered = renderPreview(input);
+                if (rendered != null) {
+                    return previewResponse(rendered);
+                }
+            }
+        }
         String type = Files.probeContentType(file);
         return ResponseEntity.ok()
                 .contentType(MediaType.parseMediaType(type != null ? type : "application/octet-stream"))
                 .header(HttpHeaders.CACHE_CONTROL, CACHE)
                 .body(new FileSystemResource(file));
     }
+
+    private ResponseEntity<Resource> previewResponse(ImagePreview preview) {
+        return ResponseEntity.ok()
+                .contentType(MediaType.parseMediaType(preview.contentType()))
+                .header(HttpHeaders.CACHE_CONTROL, CACHE)
+                .contentLength(preview.bytes().length)
+                .body(new ByteArrayResource(preview.bytes()));
+    }
+
+    /** Browser-only preview; the editor and zoom view continue to receive the original file. */
+    private ImagePreview renderPreview(InputStream input) throws IOException {
+        BufferedImage source = ImageIO.read(input);
+        if (source == null) {
+            return null;
+        }
+        int maxEdge = 1600;
+        double scale = Math.min(1d, (double) maxEdge / Math.max(source.getWidth(), source.getHeight()));
+        int width = Math.max(1, (int) Math.round(source.getWidth() * scale));
+        int height = Math.max(1, (int) Math.round(source.getHeight() * scale));
+        boolean alpha = source.getColorModel().hasAlpha();
+        BufferedImage resized = new BufferedImage(width, height,
+                alpha ? BufferedImage.TYPE_INT_ARGB : BufferedImage.TYPE_INT_RGB);
+        Graphics2D graphics = resized.createGraphics();
+        try {
+            graphics.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
+            graphics.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
+            graphics.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            graphics.drawImage(source, 0, 0, width, height, null);
+        } finally {
+            graphics.dispose();
+        }
+
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        if (alpha) {
+            ImageIO.write(resized, "png", bytes);
+            return new ImagePreview(bytes.toByteArray(), MediaType.IMAGE_PNG_VALUE);
+        }
+        Iterator<ImageWriter> writers = ImageIO.getImageWritersByFormatName("jpeg");
+        if (!writers.hasNext()) {
+            return null;
+        }
+        ImageWriter writer = writers.next();
+        try (ImageOutputStream output = ImageIO.createImageOutputStream(bytes)) {
+            writer.setOutput(output);
+            ImageWriteParam params = writer.getDefaultWriteParam();
+            if (params.canWriteCompressed()) {
+                params.setCompressionMode(ImageWriteParam.MODE_EXPLICIT);
+                params.setCompressionQuality(0.84f);
+            }
+            writer.write(null, new IIOImage(resized, null, null), params);
+        } finally {
+            writer.dispose();
+        }
+        return new ImagePreview(bytes.toByteArray(), MediaType.IMAGE_JPEG_VALUE);
+    }
+
+    private record ImagePreview(byte[] bytes, String contentType) {}
 
     private void proxyAiPromotion(String path, HttpServletResponse response) throws IOException {
         int slash = path.indexOf('/');
