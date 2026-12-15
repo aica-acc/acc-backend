@@ -32,6 +32,7 @@ public class R2ObjectStore {
                         .bucket(properties.bucket())
                         .key(key)
                         .contentType("image/png")
+                .cacheControl("public, max-age=86400, s-maxage=604800")
                         .build(),
                 RequestBody.fromFile(file));
     }

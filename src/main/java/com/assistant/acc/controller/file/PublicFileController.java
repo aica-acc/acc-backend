@@ -46,7 +46,10 @@ import lombok.extern.slf4j.Slf4j;
 @RequiredArgsConstructor
 public class PublicFileController {
 
-    private static final String CACHE = "private, max-age=86400";
+    // /files URLs contain an unguessable encrypted path token and are intentionally public image URLs.
+    // Allow Cloudflare's shared cache to store them; private prevented edge caching and caused every
+    // image view to stream from R2 through the backend again.
+    private static final String CACHE = "public, max-age=86400, s-maxage=604800";
 
     private final PublicFileUrls urls;
     private final RestTemplate restTemplate;
